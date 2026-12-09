@@ -48,7 +48,7 @@ jobs:
     env:
       # 凭据（脚本自动识别，长效令牌优先）
       # rotated refresh token landing file (write-back step only)
-      WB_ROTATED_RT_FILE: ${{ runner.temp }}/rotated_rt.txt
+      WB_ROTATED_RT_FILE: /tmp/wb_rotated_rt.txt
       WB_REFRESH_TOKEN: ${{ secrets.WB_REFRESH_TOKEN }}
       WB_ACCESS_TOKEN: ${{ secrets.WB_ACCESS_TOKEN }}
       WB_DOMAIN: ${{ secrets.WB_DOMAIN }}
