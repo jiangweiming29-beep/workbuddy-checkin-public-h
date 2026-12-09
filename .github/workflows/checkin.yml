@@ -47,6 +47,8 @@ jobs:
 
     env:
       # 凭据（脚本自动识别，长效令牌优先）
+      # rotated refresh token landing file (write-back step only)
+      WB_ROTATED_RT_FILE: ${{ runner.temp }}/rotated_rt.txt
       WB_REFRESH_TOKEN: ${{ secrets.WB_REFRESH_TOKEN }}
       WB_ACCESS_TOKEN: ${{ secrets.WB_ACCESS_TOKEN }}
       WB_DOMAIN: ${{ secrets.WB_DOMAIN }}
@@ -130,6 +132,52 @@ jobs:
         # （摘要会长期留存于 Actions 页面，应避免暴露原始接口响应全文）
         run: |
           python scripts/summarize_result.py result.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write back rotated refresh token
+        # The gateway rotates refreshToken on every refresh; without write-back the
+        # stored secret is eventually revoked server-side. The value reaches
+        # gh secret set through stdin only - never in argv, never in logs.
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.WB_GH_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os, subprocess, sys
+          path = (os.environ.get("WB_ROTATED_RT_FILE") or "").strip()
+          repo = (os.environ.get("GITHUB_REPOSITORY") or "").strip()
+          if not path or not os.path.isfile(path):
+              print("no rotated token this run, skipping write-back")
+              sys.exit(0)
+          with open(path, encoding="utf-8") as f:
+              rt = f.read()
+          bad = []
+          if not rt:
+              bad.append("empty")
+          if rt.lstrip().startswith("{"):
+              bad.append("looks_like_envelope")
+          if "$wbEncrypted" in rt:
+              bad.append("wbEncrypted")
+          if "envelope" in rt:
+              bad.append("envelope")
+          if "\n" in rt or "\r" in rt:
+              bad.append("newline")
+          if bad:
+              print("::warning::rotated token failed validation, write-back skipped (%s)" % ",".join(bad))
+              sys.exit(0)
+          if not repo or not os.environ.get("GH_TOKEN"):
+              print("::warning::missing GITHUB_REPOSITORY or GH_TOKEN, write-back skipped")
+              sys.exit(0)
+          w = subprocess.run(["gh", "secret", "set", "WB_REFRESH_TOKEN", "--repo", repo],
+                             input=rt.encode("utf-8"), capture_output=True)
+          if w.returncode != 0:
+              print("::warning::write-back failed: %s" % w.stderr.decode("utf-8", "replace")[:200])
+              sys.exit(0)
+          print("WB_REFRESH_TOKEN written back (value not shown)")
+          try:
+              os.remove(path)
+          except OSError:
+              pass
+          PY
 
       - name: 失败时终止任务（触发 GitHub 失败通知）
         if: steps.checkin.outcome != 'success' || steps.rewards.outcome != 'success' || steps.rewards.outputs.rewards_exit_code != '0'
