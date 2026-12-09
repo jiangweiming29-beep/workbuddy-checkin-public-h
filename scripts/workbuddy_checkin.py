@@ -241,6 +241,29 @@ def mask_token(t):
     return "<已配置，长度 %d，不回显片段>" % len(t)
 
 
+def _persist_rotated_rt(new_rt):
+    """Persist the rotated refresh token to WB_ROTATED_RT_FILE for CI write-back.
+
+    Writes to file only, never prints. Rejects empty / envelope / newline values.
+    """
+    path = (os.environ.get("WB_ROTATED_RT_FILE") or "").strip()
+    if not path or not isinstance(new_rt, str) or not new_rt:
+        return
+    if new_rt.lstrip().startswith("{") or "$wbEncrypted" in new_rt or "envelope" in new_rt:
+        return
+    if "\n" in new_rt or "\r" in new_rt:
+        return
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(new_rt)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
 def refresh_access_token(rt):
     """用长效令牌换取新的接口令牌。
 
@@ -276,6 +299,7 @@ def refresh_access_token(rt):
     new_rt = data.get("refreshToken") or ""
     if not at:
         return None, None, "刷新应答缺少 accessToken"
+    _persist_rotated_rt(new_rt)
     return at, new_rt, None
 
 
